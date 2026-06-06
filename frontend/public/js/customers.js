@@ -16,6 +16,10 @@
         <option value="New">New</option>
       </select>
       <div class="spacer"></div>
+      <button class="btn btn-outline" onclick="document.getElementById('csvFile').click()" data-testid="import-csv-button">
+        <i class="fa-solid fa-file-import"></i> Import CSV
+      </button>
+      <input type="file" id="csvFile" accept=".csv" style="display:none" data-testid="csv-file-input" />
       <button class="btn btn-primary" onclick="openModal()" data-testid="add-customer-button">
         <i class="fa-solid fa-plus"></i> Add Customer
       </button>
@@ -89,7 +93,7 @@
     if (!all.length) { tbody.innerHTML = `<tr><td colspan="8"><p class="empty-state"><i class="fa-solid fa-users-slash"></i>No customers found</p></td></tr>`; return; }
     tbody.innerHTML = all.map(c => `
       <tr data-testid="customer-row-${c.id}">
-        <td><strong>${c.name}</strong></td><td>${c.email}</td><td>${c.age ?? "-"}</td>
+        <td><a href="/customer-detail.html?id=${c.id}" data-testid="customer-link-${c.id}"><strong>${c.name}</strong></a></td><td>${c.email}</td><td>${c.age ?? "-"}</td>
         <td>${c.city || "-"}</td>
         <td><span class="badge ${segmentBadgeClass(c.segment)}">${c.segment || "New"}</span></td>
         <td>${c.order_count ?? 0}</td>
@@ -101,6 +105,33 @@
       </tr>`).join("");
   }
   load();
+
+  // CSV import
+  document.getElementById("csvFile").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      showToast("Uploading CSV…", "info");
+      const res = await fetch(window.API_URL + "/customers/import-csv", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + getToken() },
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.msg || "Import failed");
+      showToast(`Imported ${data.created} customers (${data.skipped_duplicates} duplicates skipped)`, "success");
+      if (data.errors && data.errors.length) {
+        console.warn("Import errors:", data.errors);
+      }
+      load();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      e.target.value = "";
+    }
+  });
 
   window.openModal = function () {
     document.getElementById("modalTitle").textContent = "Add Customer";

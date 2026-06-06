@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="0.164" timestamp="2026-06-06T18:07:15.397645+00:00" hostname="agent-env-b8bc9456-f404-4994-8d41-f6fcfc23e692"><testcase classname="" name="backend.tests.test_p1" time="0.000"><error message="collection failure">backend/tests/test_p1.py:4: in &lt;module&gt;
+    BASE = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen os&gt;:679: in __getitem__
+    ???
+E   KeyError: 'REACT_APP_BACKEND_URL'</error></testcase></testsuite></testsuites>

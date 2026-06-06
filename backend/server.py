@@ -89,6 +89,15 @@ class ActivityLog(Base):
     detail = Column(Text)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    token = Column(String(80), unique=True, index=True, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    used = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
 Base.metadata.create_all(engine)
 
 # Expose as `Session` for the seed_data debug check in problem statement
@@ -186,6 +195,54 @@ def me():
     if not u:
         return {"msg": "not found"}, 404
     return {"id": u.id, "name": u.name, "email": u.email, "role": u.role}
+
+@flask_app.post("/api/password-reset/request")
+def password_reset_request():
+    import secrets
+    data = request.get_json() or {}
+    email = (data.get("email") or "").strip().lower()
+    if not email:
+        return {"msg": "email required"}, 400
+    s = SessionLocal()
+    u = s.query(User).filter_by(email=email).first()
+    if not u:
+        # Don't leak which emails exist
+        return {"msg": "If the email is registered, a reset token has been issued.", "token": None}
+    token = secrets.token_urlsafe(24)
+    pr = PasswordReset(
+        user_id=u.id, token=token,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+    )
+    s.add(pr); s.commit()
+    log_activity(email, "password_reset_request", "")
+    # Demo mode: return the token directly so the user can complete the flow without email infra.
+    return {"msg": "Reset token issued (demo mode — token returned in response).",
+            "token": token, "expires_in_minutes": 30}
+
+@flask_app.post("/api/password-reset/confirm")
+def password_reset_confirm():
+    data = request.get_json() or {}
+    token = (data.get("token") or "").strip()
+    new_password = data.get("new_password") or ""
+    if not token or len(new_password) < 4:
+        return {"msg": "token and new_password (>=4 chars) required"}, 400
+    s = SessionLocal()
+    pr = s.query(PasswordReset).filter_by(token=token, used=False).first()
+    if not pr:
+        return {"msg": "invalid or used token"}, 400
+    expires = pr.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if expires < datetime.now(timezone.utc):
+        return {"msg": "token expired"}, 400
+    u = s.query(User).get(pr.user_id)
+    if not u:
+        return {"msg": "user not found"}, 404
+    u.password_hash = hash_password(new_password)
+    pr.used = True
+    s.commit()
+    log_activity(u.email, "password_reset_confirm", "")
+    return {"msg": "Password updated. You can now sign in."}
 
 # ----- Analytics Dashboard -----
 @flask_app.get("/api/analytics/dashboard")
@@ -317,6 +374,89 @@ def delete_customer(cid):
     s.delete(c); s.commit()
     log_activity(get_jwt_identity(), "delete_customer", email)
     return {"msg": "deleted"}
+
+@flask_app.get("/api/customers/<int:cid>/details")
+@jwt_required()
+def customer_details(cid):
+    s = SessionLocal()
+    c = s.query(Customer).get(cid)
+    if not c: return {"msg": "not found"}, 404
+    orders = s.query(Order).filter_by(customer_id=cid).order_by(Order.order_date.desc()).all()
+    total = sum(o.amount for o in orders)
+    avg = (total / len(orders)) if orders else 0
+    # monthly aggregation
+    by_month = {}
+    for o in orders:
+        if not o.order_date: continue
+        key = o.order_date.strftime("%Y-%m")
+        by_month[key] = by_month.get(key, 0) + o.amount
+    monthly = [{"month": k, "amount": round(v, 2)} for k, v in sorted(by_month.items())]
+    # category breakdown
+    by_cat = {}
+    for o in orders:
+        cat = o.product.category if o.product else "Other"
+        by_cat[cat] = by_cat.get(cat, 0) + o.amount
+    categories = [{"category": k, "amount": round(v, 2)} for k, v in by_cat.items()]
+    timeline = [{
+        "id": o.id,
+        "product": o.product.name if o.product else "—",
+        "category": o.product.category if o.product else "—",
+        "quantity": o.quantity,
+        "amount": round(o.amount, 2),
+        "status": o.status,
+        "order_date": o.order_date.isoformat() if o.order_date else None,
+    } for o in orders]
+    return {
+        "customer": customer_to_dict(c, round(total, 2), len(orders)),
+        "stats": {
+            "total_spent": round(total, 2),
+            "order_count": len(orders),
+            "avg_order_value": round(avg, 2),
+            "first_order": timeline[-1]["order_date"] if timeline else None,
+            "last_order": timeline[0]["order_date"] if timeline else None,
+        },
+        "monthly": monthly,
+        "categories": categories,
+        "timeline": timeline,
+    }
+
+@flask_app.post("/api/customers/import-csv")
+@jwt_required()
+def import_customers_csv():
+    import csv as _csv
+    file = request.files.get("file")
+    if not file:
+        return {"msg": "file field required"}, 400
+    try:
+        text = file.read().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return {"msg": "file must be UTF-8 CSV"}, 400
+    reader = _csv.DictReader(io.StringIO(text))
+    s = SessionLocal()
+    created, skipped, errors = 0, 0, []
+    for i, row in enumerate(reader, start=2):
+        name = (row.get("name") or "").strip()
+        email = (row.get("email") or "").strip().lower()
+        if not name or not email:
+            errors.append(f"Row {i}: missing name/email"); continue
+        if s.query(Customer).filter_by(email=email).first():
+            skipped += 1; continue
+        try:
+            age = int(row.get("age")) if row.get("age") else None
+        except (TypeError, ValueError):
+            age = None
+        c = Customer(
+            name=name, email=email,
+            phone=(row.get("phone") or "").strip() or None,
+            age=age, gender=(row.get("gender") or "").strip() or None,
+            city=(row.get("city") or "").strip() or None,
+            country=(row.get("country") or "").strip() or None,
+            segment=(row.get("segment") or "New").strip() or "New",
+        )
+        s.add(c); created += 1
+    s.commit()
+    log_activity(get_jwt_identity(), "import_csv", f"created={created} skipped={skipped}")
+    return {"created": created, "skipped_duplicates": skipped, "errors": errors[:10]}
 
 # ----- Products -----
 @flask_app.get("/api/products")
