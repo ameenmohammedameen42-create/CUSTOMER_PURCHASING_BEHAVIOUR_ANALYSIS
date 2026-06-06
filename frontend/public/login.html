@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Login • Buylytics</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+</head>
+<body class="auth-page">
+  <div class="auth-card" data-testid="auth-card">
+    <div class="auth-brand">
+      <div class="auth-brand-icon">B</div>
+      <div>
+        <div style="font-weight:700;font-size:18px;color:var(--secondary)">Buylytics</div>
+        <div class="muted" style="font-size:12px">Customer Analytics Dashboard</div>
+      </div>
+    </div>
+    <h1 data-testid="auth-title">Welcome back</h1>
+    <p class="sub">Sign in to access your analytics workspace.</p>
+    <div id="alertBox"></div>
+
+    <form id="authForm" data-testid="auth-form">
+      <div class="field" id="nameField" style="display:none">
+        <label>Full name</label>
+        <input type="text" id="name" autocomplete="name" data-testid="name-input" />
+      </div>
+      <div class="field">
+        <label>Email address</label>
+        <input type="email" id="email" required autocomplete="email" data-testid="email-input" />
+      </div>
+      <div class="field">
+        <label>Password</label>
+        <input type="password" id="password" required minlength="4" autocomplete="current-password" data-testid="password-input" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-block" id="submitBtn" data-testid="submit-button">
+        <i class="fa-solid fa-arrow-right-to-bracket"></i> <span id="submitText">Sign in</span>
+      </button>
+    </form>
+
+    <div style="margin-top:20px;text-align:center" class="muted">
+      <span id="toggleLabel">Don't have an account?</span>
+      <a href="#" id="toggleLink" data-testid="toggle-link">Create one</a>
+    </div>
+
+    <div style="margin-top:22px;padding:14px;background:#F8FAFC;border-radius:10px;font-size:12px;color:#64748B" data-testid="demo-credentials">
+      <strong style="color:#0F172A">Demo credentials</strong><br>
+      Admin: <code>admin@buylytics.com</code> / <code>Admin@123</code><br>
+      User: <code>user@buylytics.com</code> / <code>User@123</code>
+    </div>
+  </div>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/auth.js"></script>
+  <script>
+    let mode = "login";
+    const form = document.getElementById("authForm");
+    const submitText = document.getElementById("submitText");
+    const toggleLink = document.getElementById("toggleLink");
+    const toggleLabel = document.getElementById("toggleLabel");
+    const nameField = document.getElementById("nameField");
+
+    toggleLink.addEventListener("click", (e) => {
+      e.preventDefault();
+      mode = mode === "login" ? "register" : "login";
+      if (mode === "register") {
+        submitText.textContent = "Create account";
+        toggleLabel.textContent = "Already have an account?";
+        toggleLink.textContent = "Sign in";
+        nameField.style.display = "block";
+      } else {
+        submitText.textContent = "Sign in";
+        toggleLabel.textContent = "Don't have an account?";
+        toggleLink.textContent = "Create one";
+        nameField.style.display = "none";
+      }
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const alertBox = document.getElementById("alertBox");
+      alertBox.innerHTML = "";
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const name = document.getElementById("name").value.trim();
+      const path = mode === "login" ? "/login" : "/register";
+      const body = mode === "login" ? { email, password } : { name, email, password };
+      try {
+        const res = await fetch(window.API_URL + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.msg || "Failed");
+        saveAuth(data.access_token, data.user);
+        window.location.href = "/dashboard.html";
+      } catch (err) {
+        alertBox.innerHTML = `<div class="alert alert-danger" data-testid="auth-error">${err.message}</div>`;
+      }
+    });
+
+    // If already logged in
+    if (getToken()) window.location.href = "/dashboard.html";
+  </script>
+</body>
+</html>
