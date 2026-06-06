@@ -107,18 +107,18 @@ def clv():
     results = []
     for f, p in zip(feats, predicted):
         boost = 1 + min(f["orders"] / 10, 1.5)
-        v = float(p) * boost
+        clv_value = float(p) * boost
         results.append({
             "customer_id": f["customer"].id, "name": f["customer"].name, "email": f["customer"].email,
-            "historical": round(f["total_spent"], 2), "predicted_clv": round(v, 2),
-            "tier": "Platinum" if v > 5000 else "Gold" if v > 2000 else "Silver" if v > 500 else "Bronze",
+            "historical": round(f["total_spent"], 2), "predicted_clv": round(clv_value, 2),
+            "tier": "Platinum" if clv_value > 5000 else "Gold" if clv_value > 2000 else "Silver" if clv_value > 500 else "Bronze",
         })
     results.sort(key=lambda r: -r["predicted_clv"])
     tiers = {}
     for r in results:
         tiers[r["tier"]] = tiers.get(r["tier"], 0) + 1
     log_activity(get_jwt_identity(), "ml_clv", "")
-    return {"tiers": [{"name": k, "count": v} for k, v in tiers.items()],
+    return {"tiers": [{"name": name, "count": count} for name, count in tiers.items()],
             "top_customers": results[:25], "all": results}
 
 
